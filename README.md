@@ -1,1 +1,96 @@
-# Flood-Prediction
+# Cambodia Flood Prediction
+
+This project uses flood reports, river discharge, weather, and terrain data to estimate where and when flooding is likely to be reported in Cambodia. The first version will produce a **one-month-ahead forecast for each province** and show which inputs most affected each forecast.
+
+| Question | Planned answer |
+| --- | --- |
+| When? | The forecast month and its estimated likelihood of a flood report. |
+| Where? | The province code and name, with forecasts that can be joined to a province map. |
+| Why did the model assign that score? | The highest-impact inputs for the forecast, such as recent rainfall or river discharge. These describe the model's reasoning and cannot establish what caused a flood. |
+
+The input files and a local input check are ready. Preprocessing, the new EDA, training, and forecast generation are planned.
+
+## Project structure
+
+```text
+Flood-Prediction/
+├── data/                  # Local input files, listed below
+│   ├── reference/         # Published CamDi summaries for cross-checking
+│   ├── processed/         # Generated labels, features, and model-ready tables
+│   └── source/            # Created by the download scripts as needed
+├── notebooks/             # EDA notebooks
+├── scripts/               # Input check and optional data download commands
+├── src/flood_prediction/  # Shared preprocessing, training, and prediction code
+├── outputs/
+│   ├── eda/               # Figures and data-quality summaries
+│   ├── evaluation/        # Backtest metrics and plots
+│   ├── models/            # Saved models and training metadata
+│   └── predictions/       # Forecast tables, map data, and feature contributions
+├── requirements.txt
+└── README.md
+```
+
+Store reusable processing logic in `src/flood_prediction/`. Keep the original inputs in `data/` and write generated tables to `data/processed/`. Git tracks the folder layout and code while input datasets and generated artifacts stay local. A fresh clone needs its own copies of the input files.
+
+## Inputs
+
+Put these files directly in [`data/`](data/). Keep the ZIP archives in their original form for the input check.
+
+| Dataset | Files | How it will be used |
+| --- | --- | --- |
+| GloFAS | `glofas_combined_1996-2025.nc` | Daily river discharge (`avg_dis`) and runoff water equivalent (`rowe`) on a 98 × 108 grid for 1996–2025. Build features from completed daily periods. |
+| ERA5-Land | `era5_land_1996-2025.zip` | The `data_stream-moda.nc` member contains 360 months of data for 1996–2025. Use rainfall, temperature, soil moisture, and runoff. The archive also includes static fields. |
+| CamDi flood reports | `DI_report73310.xls` | Tab-separated event records with dates in 1996–2020. Use the reported province and month to build the target. |
+| Cambodia boundaries | `CambodiaProvinceBoundaries.geojson`, `CambodiaDistrictBoundaries.geojson`, `CambodiaCommuneBoundaries.geojson` | Province aggregation and forecast maps. District and commune boundaries can help resolve historical location codes. |
+| HydroSHEDS | `hyd_as_dem_15s.zip`, `hyd_as_acc_15s.zip`, `hyd_as_dir_15s.zip` | Static elevation, flow accumulation, and flow direction layers. |
+| Mekong basins | `hydrobasin_l3_mekong.csv` | Basin boundaries stored as WKT geometry for hydrological context. |
+
+The CamDi summary spreadsheets and database under [`data/reference/`](data/reference/) are cross-checks. The event-level CamDi file supplies the target. CamDi reports end in 2020, so 2021–2025 can be used for input coverage checks and forecast examples without scored outcomes.
+
+In GloFAS, `date` is the start of the 24-hour UTC period and `valid_time` is its end. December 31, 2024 is missing for both variables. Runoff is also missing January 1–30 in 2024 and 2025. Keep these values missing during aggregation and record how many usable days each monthly feature includes.
+
+## How to run
+
+Use PowerShell from the project root. The current workspace has a `.venv` with the dependencies installed and has been checked with Python 3.13.
+
+```powershell
+.\.venv\Scripts\python.exe scripts/check_inputs.py
+```
+
+On a fresh checkout, install the input-check and download dependencies first.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe scripts/check_inputs.py
+```
+
+The check lists missing files, confirms the expected members of the ZIP archives, and prints the GloFAS date coverage and recorded gaps. The current workflow stops at the input check. Training and forecast commands will be documented when those stages are implemented.
+
+The existing GloFAS file is ready to use. To request additional GloFAS batches, configure your EWDS account outside the repo and review the date range in [`scripts/download_glofas_batches.py`](scripts/download_glofas_batches.py) before running it.
+
+```powershell
+.\.venv\Scripts\python.exe scripts/download_glofas_batches.py download
+```
+
+Downloads go to `data/source/glofas_batches/`. The downloader's `combine` command merges those downloads into `data/source/glofas_combined.nc`. Use the supplied 1996–2025 file as the main project input. The optional [GPM IMERG script](scripts/download_files_GPM_3IMERGDF_07.py) is available for later use. No GPM files are required for this workflow.
+
+## Preprocessing, EDA, and training plan
+
+1. **Prepare flood labels.** Parse the CamDi TSV, validate dates and province codes, and group records by province and calendar month. Keep valid year-month values when the day is unknown. Align historical districts to a consistent province geography, using the initial convention of grouping Tboung Khmum with Kampong Cham.
+2. **Prepare the features.** Align spatial layers to the province boundaries. Check units, geometry, and grid coverage. Aggregate ERA5-Land precipitation and GloFAS discharge and runoff by province and month, and add terrain and basin features. Record valid coverage before deriving lagged or rolling features.
+3. **Run EDA with GloFAS included.** Examine missingness, seasonal patterns, flood reporting by province and year, and the relationship between reported floods and prior rainfall, discharge, and runoff. Save plots and summaries under `outputs/eda/`.
+4. **Build a baseline and backtest.** Predict whether CamDi will record any flood in the target province-month. A zero means zero reports in the dataset. Flood occurrence on those rows remains unknown. Compare a seasonal baseline with a model using hydrology and weather. Train on earlier months, tune on later months, and hold out the most recent labeled period for testing. Fit preprocessing on the training period and use features available by each forecast issue date. Historical reanalysis is for backtesting, and a live forecast will need inputs available by its issue date.
+5. **Evaluate and explain.** Report precision, recall, precision–recall AUC, and calibration on held-out months. Examine errors by province and season. Save feature contributions so readers can see what influenced individual predictions.
+
+## Planned outputs
+
+| Path | Contents |
+| --- | --- |
+| `data/processed/province_month.parquet` | One row per province-month with features, input coverage, and the CamDi target where label coverage exists. |
+| `outputs/eda/` | Coverage tables, maps, and plots that include GloFAS. |
+| `outputs/evaluation/` | Held-out predictions, metrics, calibration, and comparisons to the baseline. |
+| `outputs/models/` | Saved model, feature definitions, and training date ranges. |
+| `outputs/predictions/province_month_forecasts.csv` | One row per province and target month with forecast scores and key factors. |
+
+The forecast table will include `forecast_issued_at`, `target_month`, `province_code`, `province_name`, `reported_flood_score`, and `top_factors`. A calibrated probability of a CamDi flood report can be added if the held-out evaluation supports it. Join forecasts to the province geometry using `province_code` to create a risk map.

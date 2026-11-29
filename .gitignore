@@ -1,0 +1,20 @@
+.venv/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.env
+.cdsapirc
+
+# Keep input datasets and generated data out of Git.
+/data/*
+!/data/processed/
+/data/processed/*
+!/data/processed/.gitkeep
+
+/outputs/*
+!/outputs/eda/
+!/outputs/evaluation/
+!/outputs/models/
+!/outputs/predictions/
+/outputs/*/*
+!/outputs/*/.gitkeep
