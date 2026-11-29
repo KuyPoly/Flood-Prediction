@@ -10,7 +10,7 @@ This project uses flood reports, river discharge, weather, and terrain data to e
 
 The input files and a local input check are ready. Preprocessing, the new EDA, training, and forecast generation are planned.
 
-## Project structure
+## Project structure (planned sprint target)
 
 ```text
 Flood-Prediction/
@@ -18,9 +18,23 @@ Flood-Prediction/
 │   ├── reference/         # Published CamDi summaries for cross-checking
 │   ├── processed/         # Generated labels, features, and model-ready tables
 │   └── source/            # Created by the download scripts as needed
-├── notebooks/             # EDA notebooks
+├── notebooks/
+│   ├── 01_flood_eda.ipynb
+│   ├── 02_environment_eda.ipynb
+│   └── 03_model_experiments.ipynb
 ├── scripts/               # Input check and optional data download commands
-├── src/flood_prediction/  # Shared preprocessing, training, and prediction code
+├── src/flood_prediction/
+│   ├── __init__.py
+│   ├── data/              # CamDi, boundaries, ERA5, GloFAS, terrain
+│   ├── features/          # Temporal features and dataset assembly
+│   ├── models/            # Baseline, training, inference, explanations
+│   ├── evaluation/        # Metrics and backtesting
+│   └── visualization/     # Shared Plotly figures and maps
+├── configs/               # Shared paths, province mapping, split settings
+├── app/
+│   └── gradio_app.py      # Interactive demo
+├── tests/                 # Automated checks
+├── pyproject.toml         # Installable src-layout package
 ├── outputs/
 │   ├── eda/               # Figures and data-quality summaries
 │   ├── evaluation/        # Backtest metrics and plots
@@ -31,6 +45,15 @@ Flood-Prediction/
 ```
 
 Store reusable processing logic in `src/flood_prediction/`. Keep the original inputs in `data/` and write generated tables to `data/processed/`. Git tracks the folder layout and code while input datasets and generated artifacts stay local. A fresh clone needs its own copies of the input files.
+
+## Technology and workflow
+
+- Python scripts: reproducible preprocessing, feature engineering, training, evaluation and inference.
+- Jupyter notebooks: inspect datasets, conduct EDA, experiment on training/validation data and present results. Import reusable functions from the Python package instead of duplicating pipeline code.
+- Pandas, NumPy, Xarray, NetCDF4, PyArrow, GeoPandas, Shapely and Rasterio: tabular, gridded and spatial data.
+- Scikit-learn and Joblib: baseline, logistic regression, optional tree models, persistence.
+- Plotly and Gradio Blocks: local interactive application; Matplotlib for EDA; pytest for tests.
+- Proposed dependencies must be added to requirements.txt and tested in the existing environment. Install the package in editable mode once pyproject.toml exists.
 
 ## Inputs
 
@@ -94,3 +117,31 @@ Downloads go to `data/source/glofas_batches/`. The downloader's `combine` comman
 | `outputs/predictions/province_month_forecasts.csv` | One row per province and target month with forecast scores and key factors. |
 
 The forecast table will include `forecast_issued_at`, `target_month`, `province_code`, `province_name`, `reported_flood_score`, and `top_factors`. A calibrated probability of a CamDi flood report can be added if the held-out evaluation supports it. Join forecasts to the province geometry using `province_code` to create a risk map.
+
+## Experiment protocol
+
+Proposed chronological split (confirm before training): train 1996–2006, validation 2007–2015, test 2016–2020. Use 2016 as a scored holdout example; 2021 and 2025 are unscored retrospective examples. Keep labels null after 2020. Drop or flag early rows without sufficient lag history. Select models and thresholds using validation only. Never use target-month weather, discharge or reports as features. Reanalysis publication delays must be documented; these are retrospective simulations, not verified operational forecasts.
+
+## Gradio application (planned)
+
+Use `gr.Blocks` with three tabs: Forecast (year/month selection, Plotly choropleth, province score, signed top factors and data coverage), EDA (saved charts), and Evaluation (baseline comparison, PR-AUC, precision, recall, confusion matrix and calibration). Load saved artifacts and call reusable inference functions; do not retrain on UI events. Missing inputs should produce a clear error or unavailable score. No public sharing or deployment is required.
+
+## Planned commands after implementation
+
+```powershell
+python -m pip install -r requirements.txt
+python -m pip install -e .
+python scripts/check_inputs.py
+python scripts/preprocess.py
+python scripts/train.py
+python scripts/evaluate.py
+python scripts/predict.py --target-month 2019-09
+python app/gradio_app.py
+pytest -q
+```
+
+These commands beyond the existing input check are planned, not verified working commands. Select the project virtual environment as the VS Code Jupyter kernel.
+
+## Five-day sprint
+
+See [BACKLOG.md](BACKLOG.md) and [TASKS.md](TASKS.md). Person A owns labels, dataset assembly and ML; Person B owns spatial/environmental features, EDA and Gradio. Day 5 is reserved for testing, documentation and demonstration. This is an academic research prototype, not a public flood warning system.
