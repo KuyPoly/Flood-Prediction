@@ -1,0 +1,12 @@
+# Chronological split. Months are inclusive.
+train: ["1996-01", "2015-12"]
+test: ["2016-01", "2020-12"]
+unscored_from: "2021-01"
+
+# Rolling validation inside the training years: each fold fits on all training
+# months before its validation window.
+validation_folds:
+  - ["2008-01", "2009-12"]
+  - ["2010-01", "2011-12"]
+  - ["2012-01", "2013-12"]
+  - ["2014-01", "2015-12"]
