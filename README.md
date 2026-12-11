@@ -131,7 +131,7 @@ The forecast table will include `forecast_issued_at`, `target_month`, `province_
 
 ## Experiment protocol
 
-Proposed chronological split (confirm before training): train 1996–2006, validation 2007–2015, test 2016–2020. Use 2016 as a scored holdout example; 2021 and 2025 are unscored retrospective examples. Keep labels null after 2020. Drop or flag early rows without sufficient lag history. Select models and thresholds using validation only. Never use target-month weather, discharge or reports as features. Reanalysis publication delays must be documented; these are retrospective simulations, not verified operational forecasts.
+Chronological split: train 1996–2015, test 2016–2020, and unscored predictions for 2021–2025. Validation is rolling and stays inside the training years: validate on 2008–2009, 2010–2011, 2012–2013 and 2014–2015 in turn, each time fitting on all earlier months. CamDi has only one report in each of 2015 and 2020, so zeros in those years are likely missing reports. Use 2016 as a scored holdout example; 2021 and 2025 are unscored retrospective examples. Keep labels null after 2020. Drop or flag early rows without sufficient lag history. Select models and thresholds using the validation folds only, then fit once on all of 1996–2015 before testing. Never use target-month weather, discharge or reports as features. Reanalysis publication delays must be documented; these are retrospective simulations, not verified operational forecasts.
 
 ## Gradio application (planned)
 
