@@ -30,7 +30,7 @@ Flood-Prediction/
 │   ├── models/            # Baseline, training, inference, explanations
 │   ├── evaluation/        # Metrics and backtesting
 │   └── visualization/     # Shared Plotly figures and maps
-├── configs/               # Shared paths, province mapping, split settings
+├── configs/               # paths.yaml, provinces.csv (province mapping), split.yaml
 ├── app/
 │   └── gradio_app.py      # Interactive demo
 ├── tests/                 # Automated checks
@@ -50,10 +50,10 @@ Store reusable processing logic in `src/flood_prediction/`. Keep the original in
 
 - Python scripts: reproducible preprocessing, feature engineering, training, evaluation and inference.
 - Jupyter notebooks: inspect datasets, conduct EDA, experiment on training/validation data and present results. Import reusable functions from the Python package instead of duplicating pipeline code.
-- Pandas, NumPy, Xarray, NetCDF4, PyArrow, GeoPandas, Shapely and Rasterio: tabular, gridded and spatial data.
+- Pandas, NumPy, Xarray, NetCDF4, PyArrow, GeoPandas, Shapely, Rasterio and rioxarray: tabular, gridded and spatial data. PyYAML for the files in `configs/`.
 - Scikit-learn and Joblib: baseline, logistic regression, optional tree models, persistence.
 - Plotly and Gradio Blocks: local interactive application; Matplotlib for EDA; pytest for tests.
-- Proposed dependencies must be added to requirements.txt and tested in the existing environment. Install the package in editable mode once pyproject.toml exists.
+- `requirements.txt` currently covers only the input check and download scripts. The other libraries listed here are added in sprint task S-01. Proposed dependencies must be added to requirements.txt and tested in the existing environment. Install the package in editable mode once pyproject.toml exists.
 
 ## Inputs
 
@@ -74,7 +74,7 @@ In GloFAS, `date` is the start of the 24-hour UTC period and `valid_time` is its
 
 ## How to run
 
-Use PowerShell from the project root. The current workspace has a `.venv` with the dependencies installed and has been checked with Python 3.13.
+Run commands from the project root. The examples use Windows PowerShell paths (`.\.venv\Scripts\python.exe`). On macOS or Linux, activate the environment with `source .venv/bin/activate` and use `python` instead. The workspace where the input check was verified used Python 3.13.
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/check_inputs.py
@@ -86,6 +86,14 @@ On a fresh checkout, install the input-check and download dependencies first.
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe scripts/check_inputs.py
+```
+
+```bash
+# macOS / Linux
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python scripts/check_inputs.py
 ```
 
 The check lists missing files, confirms the expected members of the ZIP archives, and prints the GloFAS date coverage and recorded gaps. The current workflow stops at the input check. Training and forecast commands will be documented when those stages are implemented.
@@ -110,13 +118,16 @@ Downloads go to `data/source/glofas_batches/`. The downloader's `combine` comman
 
 | Path | Contents |
 | --- | --- |
+| `data/processed/labels_province_month.parquet` | CamDi report counts and the `reported_flood` label for each province-month (null after 2020). |
+| `data/processed/env_province_month.parquet` | Monthly ERA5-Land and GloFAS province aggregates with valid-cell and valid-day counts, without lags. |
+| `data/processed/static_province.parquet` | Terrain, flow accumulation, basin and area features for each province. |
 | `data/processed/province_month.parquet` | One row per province-month with features, input coverage, and the CamDi target where label coverage exists. |
 | `outputs/eda/` | Coverage tables, maps, and plots that include GloFAS. |
 | `outputs/evaluation/` | Held-out predictions, metrics, calibration, and comparisons to the baseline. |
 | `outputs/models/` | Saved model, feature definitions, and training date ranges. |
 | `outputs/predictions/province_month_forecasts.csv` | One row per province and target month with forecast scores and key factors. |
 
-The forecast table will include `forecast_issued_at`, `target_month`, `province_code`, `province_name`, `reported_flood_score`, and `top_factors`. A calibrated probability of a CamDi flood report can be added if the held-out evaluation supports it. Join forecasts to the province geometry using `province_code` to create a risk map.
+The forecast table will include `forecast_issued_at`, `target_month`, `province_code`, `province_name`, `reported_flood_score`, and `top_factors`. It also includes `observed_reported_flood` (null for unscored months) and `input_coverage` so the app can show data coverage. A calibrated probability of a CamDi flood report can be added if the held-out evaluation supports it. Join forecasts to the province geometry using `province_code` to create a risk map.
 
 ## Experiment protocol
 

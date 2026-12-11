@@ -4,3 +4,17 @@ numpy
 requests
 tqdm
 xarray
+pandas
+pyarrow
+geopandas
+shapely
+rasterio
+rioxarray
+scikit-learn
+joblib
+matplotlib
+plotly
+gradio
+pytest
+jupyter
+pyyaml
