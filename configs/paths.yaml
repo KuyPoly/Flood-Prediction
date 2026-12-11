@@ -1,0 +1,5 @@
+# Relative to the project root.
+data: data
+processed: data/processed
+source: data/source
+outputs: outputs
