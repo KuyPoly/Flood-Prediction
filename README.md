@@ -133,6 +133,28 @@ The forecast table will include `forecast_issued_at`, `target_month`, `province_
 
 Chronological split: train 1996–2015, test 2016–2020, and unscored predictions for 2021–2025. Validation is rolling and stays inside the training years: validate on 2008–2009, 2010–2011, 2012–2013 and 2014–2015 in turn, each time fitting on all earlier months. CamDi has only one report in each of 2015 and 2020, so zeros in those years are likely missing reports. Use 2016 as a scored holdout example; 2021 and 2025 are unscored retrospective examples. Keep labels null after 2020. Drop or flag early rows without sufficient lag history. Select models and thresholds using the validation folds only, then fit once on all of 1996–2015 before testing. Never use target-month weather, discharge or reports as features. Reanalysis publication delays must be documented; these are retrospective simulations, not verified operational forecasts.
 
+## Preprocessing, training and forecasts (verified)
+
+```powershell
+python -m pip install -r requirements.txt
+python -m pip install -e .
+python scripts/preprocess.py
+python scripts/train.py
+python scripts/evaluate.py
+python scripts/predict.py --target-month 2016-01 --through 2025-12
+```
+
+`preprocess.py` reuses existing label, environment and static tables; add `--force` to rebuild them. The model is a logistic regression on lags 1-3 and 3-month summaries of rainfall, runoff, soil moisture, temperature and GloFAS discharge, plus static province features and the month. Its scores are Platt-scaled on the validation folds.
+
+Test results, 2016-2020:
+
+| Model | PR-AUC | Precision | Recall | F1 | PR-AUC without 2020 |
+| --- | --- | --- | --- | --- | --- |
+| Seasonal baseline | 0.155 | 0.177 | 0.397 | 0.245 | 0.196 |
+| Logistic regression | 0.272 | 0.231 | 0.705 | 0.348 | 0.320 |
+
+On the validation folds the model is close to the baseline in three of the four windows, and most of its average gain comes from 2014-2015, where reports are very sparse. A gradient boosting model scored higher on validation (see `outputs/models/metadata.json`) but is not used, because the forecast explanations rely on linear coefficients. Dry-season reports are too few for the model to predict.
+
 ## Gradio application (planned)
 
 Use `gr.Blocks` with three tabs: Forecast (year/month selection, Plotly choropleth, province score, signed top factors and data coverage), EDA (saved charts), and Evaluation (baseline comparison, PR-AUC, precision, recall, confusion matrix and calibration). Load saved artifacts and call reusable inference functions; do not retrain on UI events. Missing inputs should produce a clear error or unavailable score. No public sharing or deployment is required.
