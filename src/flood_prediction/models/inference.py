@@ -1,11 +1,18 @@
-"""One-month-ahead forecasts from the saved model and province_month.parquet."""
+"""One-month-ahead forecasts from the saved model and province_month.parquet.
+
+``top_factors`` is a JSON list of ``{"feature", "contribution"}`` objects and
+``input_coverage`` a JSON object with a ``status`` (complete, partial,
+unavailable). ``app/gradio_app.py`` reads both.
+"""
+
+import json
 
 import joblib
 import numpy as np
 import pandas as pd
 
 from flood_prediction.config import OUTPUTS
-from flood_prediction.features.build import DATASET
+from flood_prediction.features.build import DATASET, MIN_GLOFAS_SHARE, coverage_summary
 
 MODEL = OUTPUTS / "models" / "model.joblib"
 FORECASTS = OUTPUTS / "predictions" / "province_month_forecasts.csv"
@@ -52,6 +59,7 @@ def feature_label(feature: str) -> str:
 
 
 def format_factors(contributions: pd.Series, top: int = 3) -> str:
+    """JSON list of the ``top`` strongest signed contributions, strongest first."""
     season = [name for name in ("month_sin", "month_cos") if name in contributions.index]
     if season:
         # The two month columns are one input, so report their combined push.
@@ -59,18 +67,34 @@ def format_factors(contributions: pd.Series, top: int = 3) -> str:
         contributions = contributions.drop(season)
         contributions["time of year"] = total
     strongest = contributions.reindex(contributions.abs().sort_values(ascending=False).index)[:top]
-    return "; ".join(f"{feature_label(name)} {value:+.2f}" for name, value in strongest.items())
-
-
-def _coverage(row: pd.Series, previous: pd.Timestamp) -> str:
-    if pd.isna(row["era5_valid_cells_lag1"]):
-        return "no input data"
-    days = previous.days_in_month
-    era5 = "ERA5 ok" if row["era5_valid_cells_lag1"] > 0 else "ERA5 missing"
-    return (
-        f"GloFAS discharge {row['glofas_dis_valid_days_lag1']:.0f}/{days} d, "
-        f"runoff {row['glofas_rowe_valid_days_lag1']:.0f}/{days} d, {era5}"
+    return json.dumps(
+        [{"feature": feature_label(name), "contribution": round(float(value), 3)} for name, value in strongest.items()]
     )
+
+
+def _unavailable(reason: str, **details) -> str:
+    return json.dumps({"status": "unavailable", "reason": reason, **details})
+
+
+def _coverage(row: pd.Series) -> str:
+    """JSON coverage of months M-1 to M-3 (the worst month for each input)."""
+
+    def share(value):
+        return None if pd.isna(value) else f"{value:.0%}"
+
+    cells = row["era5_valid_cells"]
+    details = {
+        "era5_valid_cells": None if pd.isna(cells) else int(cells),
+        "glofas_discharge_days": share(row["glofas_dis_share"]),
+        "glofas_runoff_days": share(row["glofas_rowe_share"]),
+    }
+    if row["status"] == "insufficient":
+        return _unavailable(
+            "input coverage too low in months M-1 to M-3 (needs ERA5 cells and at least "
+            f"{MIN_GLOFAS_SHARE:.0%} of days with GloFAS values)",
+            **details,
+        )
+    return json.dumps({"status": row["status"], **details})
 
 
 def predict(target_month, data: pd.DataFrame | None = None, model=None) -> pd.DataFrame:
@@ -82,7 +106,6 @@ def predict(target_month, data: pd.DataFrame | None = None, model=None) -> pd.Da
     data = pd.read_parquet(DATASET) if data is None else data
     model = joblib.load(MODEL)["model"] if model is None else model
     month = pd.Timestamp(target_month).to_period("M").to_timestamp()
-    previous = month - pd.offsets.MonthBegin(1)
 
     rows = data[data["month"] == month]
     in_table = not rows.empty
@@ -99,15 +122,22 @@ def predict(target_month, data: pd.DataFrame | None = None, model=None) -> pd.Da
     output["observed_reported_flood"] = output["observed_reported_flood"].astype("Int8")
 
     if not in_table:
-        output["input_coverage"] = "unavailable: month is outside the dataset"
+        output["input_coverage"] = _unavailable("month is outside the dataset")
         return output[COLUMNS]
 
-    output["input_coverage"] = [_coverage(row, previous) for _, row in rows.iterrows()]
-    ready = rows["has_full_history"].astype(bool)
-    output.loc[~ready, "input_coverage"] = "unavailable: incomplete lag history"
+    coverage = coverage_summary(rows)
+    output["input_coverage"] = [_coverage(row) for _, row in coverage.iterrows()]
+    history = rows["has_full_history"].astype(bool)
+    covered = coverage["status"] != "insufficient"
+    # Never let the imputer fill a gap silently at inference time.
+    features = getattr(model, "features", None)
+    complete = rows[list(features)].notna().all(axis=1) if features else pd.Series(True, index=rows.index)
+    output.loc[covered & ~complete, "input_coverage"] = _unavailable("a model input is missing")
+    output.loc[~history, "input_coverage"] = _unavailable("incomplete lag history")
+    ready = history & covered & complete
     if ready.any():
         usable = rows[ready]
-        output.loc[ready, "reported_flood_score"] = model.predict_proba(usable)
+        output.loc[ready, "reported_flood_score"] = model.predict_proba(usable).to_numpy()
         contributions = model.contributions(usable)
         output.loc[ready, "top_factors"] = [format_factors(c) for _, c in contributions.iterrows()]
     return output[COLUMNS]

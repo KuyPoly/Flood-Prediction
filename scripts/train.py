@@ -92,6 +92,13 @@ def main() -> None:
         "features": FEATURE_COLUMNS,
         "train_range": split["train"],
         "validation_folds": folds,
+        "unreliable_label_years": split.get("unreliable_label_years", []),
+        "selection": (
+            "Logistic regression is kept for its additive, per-feature explanations; "
+            "gradient boosting is recorded for comparison only."
+        ),
+        "c_search": {str(C): {"mean_pr_auc": float(np.mean(aucs)), "fold_pr_auc": aucs}
+                     for C, (_, aucs) in search.items()},
         "validation": {
             "note": "Thresholds and raw-score metrics come from pooled fold predictions.",
             "baseline": baseline,

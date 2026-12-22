@@ -13,6 +13,10 @@ import build_static
 
 from flood_prediction.config import PROCESSED
 from flood_prediction.features.build import DATASET, build_dataset
+from flood_prediction.visualization.figures import (
+    PROVINCE_SHAPES,
+    write_province_shapes,
+)
 
 
 def main() -> None:
@@ -28,6 +32,10 @@ def main() -> None:
     ):
         if args.force or not (PROCESSED / f"{name}.parquet").exists():
             script.main()
+
+    if args.force or not PROVINCE_SHAPES.exists():
+        write_province_shapes()
+        logging.info("Wrote simplified province shapes for the maps to %s.", PROVINCE_SHAPES)
 
     df = build_dataset()
     logging.info("Wrote %d rows and %d columns to %s.", len(df), df.shape[1], DATASET)

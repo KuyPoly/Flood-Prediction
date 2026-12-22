@@ -72,7 +72,10 @@ def test_province_view_scored_unscored_and_unavailable():
 
 
 def test_format_coverage_handles_json_and_text():
-    assert "ERA5 valid cells: 3" in app.format_coverage(json.dumps({"era5_valid_cells": 3}))
+    assert "ERA5 valid cells (fewest in M-1 to M-3): 3" in app.format_coverage(json.dumps({"era5_valid_cells": 3}))
+    assert "Status: partial" in app.format_coverage(json.dumps({"status": "partial", "glofas_runoff_days": None}))
+    assert app.coverage_status(json.dumps({"status": "partial"})) == "partial"
+    assert app.coverage_status("free text") is None
     assert app.format_coverage("2 of 3 inputs complete") == "2 of 3 inputs complete"
     assert "not reported" in app.format_coverage(None)
 
@@ -83,10 +86,8 @@ def test_evaluation_outputs_missing_and_present(tmp_path):
 
     (tmp_path / "metrics.json").write_text(json.dumps({
         "thresholds": {"baseline": 0.2, "model": 0.25},
-        "baseline": {"pr_auc": 0.15, "precision": 0.17, "recall": 0.4, "f1": 0.24, "brier": 0.055,
-                     "without_2020": {"pr_auc": 0.19}},
-        "model": {"pr_auc": 0.27, "precision": 0.23, "recall": 0.7, "f1": 0.35, "brier": 0.052,
-                  "without_2020": {"pr_auc": 0.32}},
+        "baseline": {"pr_auc": 0.15, "precision": 0.17, "recall": 0.4, "f1": 0.24, "brier": 0.055},
+        "model": {"pr_auc": 0.27, "precision": 0.23, "recall": 0.7, "f1": 0.35, "brier": 0.052},
     }))
     pd.DataFrame({"y_true": [0, 1, 0, 1], "model_score": [0.1, 0.8, 0.3, 0.6],
                   "baseline_score": [0.2, 0.4, 0.3, 0.1]}).to_csv(tmp_path / "test_predictions.csv", index=False)
@@ -107,3 +108,10 @@ def test_eda_gallery_lists_saved_charts(tmp_path):
 def test_app_builds_without_launching(path):
     demo = app.build_app(path)
     assert demo is not None
+
+
+def test_selected_province_is_kept_across_months():
+    assert app.pick_province(["Kandal", "Takeo"], "Takeo") == "Takeo"
+    assert app.pick_province(["Kandal", "Takeo"], "Kep") == "Kandal"
+    assert app.pick_province(["Kandal"], None) == "Kandal"
+    assert app.pick_province([], "Kep") is None

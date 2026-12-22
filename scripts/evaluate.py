@@ -57,22 +57,29 @@ def main() -> None:
     bundle = joblib.load(OUTPUTS / "models" / "model.joblib")
     metadata = json.loads((OUTPUTS / "models" / "metadata.json").read_text(encoding="utf-8"))
     df = pd.read_parquet(DATASET)
-    window = load_split()["test"]
+    split = load_split()
+    window = split["test"]
     EVALUATION.mkdir(parents=True, exist_ok=True)
 
     model = run_backtest(bundle["model"], df, window, fit=False)
     baseline = run_backtest(bundle["baseline"], df, window, fit=False)
     thresholds = {"baseline": metadata["baseline_threshold"], "model": metadata["threshold"]}
+    # Months with a null label (unreliable years) are not scored, so name the
+    # months that actually were.
+    scored = [model["month"].min().strftime("%Y-%m"), model["month"].max().strftime("%Y-%m")]
+    span = f"{scored[0][:4]}-{scored[1][:4]}"
 
-    metrics = {"test_range": window, "thresholds": thresholds}
+    metrics = {
+        "test_range": window,
+        "scored_range": scored,
+        "unreliable_label_years": split.get("unreliable_label_years", []),
+        "thresholds": thresholds,
+    }
     for name, result in (("baseline", baseline), ("model", model)):
         metrics[name] = score(result["y_true"], result["y_score"], thresholds[name])
         metrics[name]["brier"] = float(brier_score_loss(result["y_true"], result["y_score"]))
         metrics[name]["mean_score"] = float(result["y_score"].mean())
         metrics[name]["positive_rate"] = float(result["y_true"].mean())
-        # 2020 has a single CamDi report, so its zeros are doubtful.
-        kept = result[result["month"].dt.year < 2020]
-        metrics[name]["without_2020"] = score(kept["y_true"], kept["y_score"], thresholds[name])
     (EVALUATION / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
 
     predictions = model.rename(columns={"y_score": "model_score"})
@@ -82,7 +89,7 @@ def main() -> None:
     figure, axis = plt.subplots(figsize=(6, 5))
     for name, result in (("Seasonal baseline", baseline), ("Logistic regression", model)):
         PrecisionRecallDisplay.from_predictions(result["y_true"], result["y_score"], name=name, ax=axis)
-    axis.set_title("Test precision-recall, 2016-2020")
+    axis.set_title(f"Test precision-recall, {span}")
     save_figure(figure, "pr_curve.png")
 
     figure, axis = plt.subplots(figsize=(6, 5))
@@ -90,7 +97,7 @@ def main() -> None:
         CalibrationDisplay.from_predictions(
             result["y_true"], result["y_score"], n_bins=8, strategy="quantile", name=name, ax=axis
         )
-    axis.set_title("Test calibration, 2016-2020")
+    axis.set_title(f"Test calibration, {span}")
     save_figure(figure, "calibration.png")
 
     figure, axis = plt.subplots(figsize=(5, 4))
@@ -115,9 +122,8 @@ def main() -> None:
     for name in ("baseline", "model"):
         m = metrics[name]
         logging.info(
-            "%-8s PR-AUC %.3f precision %.3f recall %.3f F1 %.3f Brier %.4f (without 2020 PR-AUC %.3f)",
-            name, m["pr_auc"], m["precision"], m["recall"], m["f1"], m["brier"],
-            m["without_2020"]["pr_auc"],
+            "%-8s PR-AUC %.3f precision %.3f recall %.3f F1 %.3f Brier %.4f (n=%d, %d positive)",
+            name, m["pr_auc"], m["precision"], m["recall"], m["f1"], m["brier"], m["n"], m["n_positive"],
         )
 
 

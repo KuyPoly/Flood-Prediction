@@ -30,8 +30,11 @@ STATIC = [
     "flowacc_log_mean",
     "basin_mekong_share",
 ]
-# Valid-day and valid-cell counts of month M-1, reported as input coverage.
+# Valid-cell and valid-day counts, lagged like the features they describe.
 COVERAGE = ["era5_valid_cells", "glofas_dis_valid_days", "glofas_rowe_valid_days"]
+# A forecast needs at least this share of days with GloFAS values in each of the
+# months M-1 to M-3. Below it the lagged and rolling features are not trusted.
+MIN_GLOFAS_SHARE = 0.8
 
 LAG_COLUMNS = [f"{col}_lag{k}" for col in LAGGED for k in LAGS]
 ROLLING_COLUMNS = [f"{col}_roll3_mean" for col in ROLLED_MEAN] + [
@@ -59,13 +62,56 @@ def assemble(
     df = labels.merge(env, on=["province_code", "month"], how="left", validate="one_to_one")
     df = df.merge(static, on="province_code", how="left", validate="many_to_one")
     df = add_lags(df, LAGGED, LAGS)
-    df = add_lags(df, COVERAGE, (1,))
+    df = add_lags(df, COVERAGE, LAGS)
     df = add_rolling(df, ROLLED_MEAN, how="mean")
     df = add_rolling(df, ROLLED_SUM, how="sum")
     df = add_season(df)
     df["has_full_history"] = df[LAG_COLUMNS + ROLLING_COLUMNS].notna().all(axis=1)
     df["split"] = assign_split(df["month"], split)
+    df = mask_unreliable_labels(df, split.get("unreliable_label_years", []))
     return df
+
+
+def mask_unreliable_labels(df: pd.DataFrame, years) -> pd.DataFrame:
+    """Set ``reported_flood`` to null in years whose CamDi zeros are not trusted.
+
+    ``n_reports`` is kept, so the reports are still visible in EDA and the app.
+    """
+    df = df.copy()
+    unreliable = df["month"].dt.year.isin([int(year) for year in years])
+    df["reported_flood"] = df["reported_flood"].astype("Int8").mask(unreliable)
+    return df
+
+
+def coverage_summary(df: pd.DataFrame) -> pd.DataFrame:
+    """Worst input coverage over months M-1 to M-3 for each row, and its status.
+
+    Returns ``era5_valid_cells`` (fewest valid cells), ``glofas_dis_share`` and
+    ``glofas_rowe_share`` (smallest share of days with a value), and ``status``:
+    ``complete``, ``partial`` (some days missing, still scored) or
+    ``insufficient`` (missing month, no ERA5 cell, or GloFAS share below
+    ``MIN_GLOFAS_SHARE``; not scored).
+    """
+    out = pd.DataFrame(index=df.index)
+    out["era5_valid_cells"] = df[[f"era5_valid_cells_lag{k}" for k in LAGS]].min(axis=1, skipna=False)
+    for name in ("glofas_dis", "glofas_rowe"):
+        shares = [
+            df[f"{name}_valid_days_lag{k}"] / (df["month"] - pd.DateOffset(months=k)).dt.days_in_month
+            for k in LAGS
+        ]
+        out[f"{name}_share"] = pd.concat(shares, axis=1).min(axis=1, skipna=False)
+
+    shares = out[["glofas_dis_share", "glofas_rowe_share"]]
+    out["status"] = "complete"
+    out.loc[(shares < 1).any(axis=1), "status"] = "partial"
+    insufficient = (
+        shares.isna().any(axis=1)
+        | out["era5_valid_cells"].isna()
+        | (out["era5_valid_cells"] <= 0)
+        | (shares < MIN_GLOFAS_SHARE).any(axis=1)
+    )
+    out.loc[insufficient, "status"] = "insufficient"
+    return out
 
 
 def build_dataset() -> pd.DataFrame:
