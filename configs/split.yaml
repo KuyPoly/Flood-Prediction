@@ -10,3 +10,8 @@ validation_folds:
   - ["2010-01", "2011-12"]
   - ["2012-01", "2013-12"]
   - ["2014-01", "2015-12"]
+
+# CamDi holds a single report in each of these years, so their zeros are most
+# likely missing reports. Their labels are set to null: they are not used for
+# training, validation or testing.
+unreliable_label_years: [2015, 2020]

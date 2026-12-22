@@ -44,10 +44,15 @@ MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "
                "September", "October", "November", "December"]
 DEFAULT_MONTH = (2019, 9)
 COVERAGE_LABELS = {
-    "era5_valid_cells": "ERA5 valid cells",
+    "status": "Status",
+    "reason": "Reason",
+    "era5_valid_cells": "ERA5 valid cells (fewest in M-1 to M-3)",
+    "glofas_discharge_days": "GloFAS discharge days with data (worst of M-1 to M-3)",
+    "glofas_runoff_days": "GloFAS runoff days with data (worst of M-1 to M-3)",
     "glofas_dis_valid_days": "GloFAS discharge valid days",
     "glofas_rowe_valid_days": "GloFAS runoff valid days",
 }
+UNSCORED = "not scored (no reliable CamDi label: after 2020, or 2015/2020 with one report all year)"
 
 
 # ---------------------------------------------------------------- loading
@@ -113,26 +118,53 @@ def month_view(forecasts: pd.DataFrame | None, year, month, threshold: float | N
         available = ", ".join(forecasts["target_month"].dt.strftime("%Y-%m").unique())
         return None, f"No forecast for {label}. Available months: {available}.", []
 
-    fig = province_choropleth(
-        rows, "reported_flood_score", title=f"Flood-report score, {label}",
-        colorscale="YlOrRd", range_color=(0, 1), value_format=".2f", label="Score",
-    )
+    try:
+        fig = province_choropleth(
+            rows, "reported_flood_score", title=f"Flood-report score, {label}",
+            colorscale="YlOrRd", range_color=(0, 1), value_format=".2f", label="Score",
+        )
+    except FileNotFoundError as error:
+        fig = None
+        warning = f"Map unavailable: {error}"
+    else:
+        warning = None
     scores = rows["reported_flood_score"]
     scored = rows["observed_reported_flood"].notna().any()
     lines = [
         f"**{label}** · {len(rows)} provinces · "
-        + ("scored month (CamDi labels available)" if scored else "not scored (no CamDi labels after 2020)"),
+        + ("scored month (CamDi labels available)" if scored else UNSCORED),
     ]
+    if warning:
+        lines.append(warning)
     if threshold is not None:
         above = rows.loc[scores >= threshold, "province_name"].tolist()
         lines.append(f"Above the alert threshold ({threshold:.2f}): {', '.join(above) if above else 'none'}.")
     unavailable = rows.loc[scores.isna(), "province_name"].tolist()
     if unavailable:
         lines.append(f"Score unavailable (grey on the map): {', '.join(unavailable)}.")
+    partial = rows.loc[rows["input_coverage"].map(coverage_status) == "partial", "province_name"].tolist()
+    if partial:
+        lines.append(f"Scored with some input days missing: {', '.join(partial)}.")
     if scored:
         reported = rows.loc[rows["observed_reported_flood"] == 1, "province_name"].tolist()
         lines.append(f"Observed CamDi reports: {', '.join(reported) if reported else 'none'}.")
     return fig, "\n\n".join(lines), sorted(rows["province_name"])
+
+
+def coverage_status(value) -> str | None:
+    """The ``status`` field of a JSON ``input_coverage`` value, if there is one."""
+    try:
+        parsed = json.loads(value)
+    except (TypeError, json.JSONDecodeError):
+        return None
+    return parsed.get("status") if isinstance(parsed, dict) else None
+
+
+def pick_province(names: list[str], current: str | None) -> str | None:
+    """Keep the selected province when the month changes, if it is still listed."""
+    if current in names:
+        return current
+    return names[0] if names else None
 
 
 def format_coverage(value) -> str:
@@ -145,7 +177,10 @@ def format_coverage(value) -> str:
         return str(value)
     if not isinstance(parsed, dict):
         return str(parsed)
-    return "\n".join(f"- {COVERAGE_LABELS.get(k, k.replace('_', ' ').capitalize())}: {v}" for k, v in parsed.items())
+    return "\n".join(
+        f"- {COVERAGE_LABELS.get(k, k.replace('_', ' ').capitalize())}: {'n/a' if v is None else v}"
+        for k, v in parsed.items()
+    )
 
 
 def province_view(forecasts: pd.DataFrame | None, year, month, province: str | None, threshold: float | None):
@@ -167,7 +202,7 @@ def province_view(forecasts: pd.DataFrame | None, year, month, province: str | N
             headline += f" ({'above' if score >= threshold else 'below'} the alert threshold of {threshold:.2f})"
     observed = row["observed_reported_flood"]
     if pd.isna(observed):
-        outcome = "Observed: not scored (CamDi has no reports after 2020)."
+        outcome = f"Observed: {UNSCORED}."
     else:
         outcome = f"Observed: {'flood reported in CamDi' if int(observed) == 1 else 'no CamDi flood report'}."
 
@@ -209,7 +244,6 @@ def evaluation_view(folder: Path = EVALUATION):
         ("Recall", lambda m: m["recall"]),
         ("F1", lambda m: m["f1"]),
         ("Brier score (lower is better)", lambda m: m["brier"]),
-        ("PR-AUC without 2020", lambda m: m["without_2020"]["pr_auc"]),
     ]
     table = pd.DataFrame({
         "Metric": [name for name, _ in rows],
@@ -223,9 +257,13 @@ def evaluation_view(folder: Path = EVALUATION):
         {"Logistic regression": predictions["model_score"], "Seasonal baseline": predictions["baseline_score"]},
         thresholds={"Logistic regression": metrics["thresholds"]["model"],
                     "Seasonal baseline": metrics["thresholds"]["baseline"]},
-        title=f"Test precision-recall ({' to '.join(metrics.get('test_range', []))})",
+        title=f"Test precision-recall ({' to '.join(metrics.get('scored_range', metrics.get('test_range', [])))})",
     )
-    return table, fig, f"Test-period results from `{_shown(folder)}`. 2020 holds a single CamDi report, so its zeros are doubtful."
+    note = ""
+    if metrics.get("unreliable_label_years"):
+        years = ", ".join(str(y) for y in metrics["unreliable_label_years"])
+        note = f" Months in {years} are excluded: CamDi holds a single report in each of those years."
+    return table, fig, f"Test-period results from `{_shown(folder)}`.{note}"
 
 
 def _image(path: Path) -> str | None:
@@ -267,17 +305,21 @@ def build_app(forecasts_path: Path = FORECASTS) -> gr.Blocks:
                     details = gr.Markdown()
                     factors = gr.Plot(label="Top factors")
 
-            def show_month(y, m):
+            def show_month(y, m, current):
                 fig, text, names = month_view(forecasts, y, m, threshold)
-                return fig, text, gr.Dropdown(choices=names, value=names[0] if names else None)
+                return fig, text, gr.Dropdown(choices=names, value=pick_province(names, current))
 
             def show_province(y, m, name):
                 return province_view(forecasts, y, m, name, threshold)
 
-            for control in (year, month):
-                control.change(show_month, [year, month], [month_map, summary, province])
-            province.change(show_province, [year, month, province], [details, factors])
-            demo.load(show_month, [year, month], [month_map, summary, province])
+            # The province details depend on the month too, so refresh them after
+            # every month change. Province ``change`` would not fire when the
+            # selected name stays the same, leaving the previous month's details.
+            for event in (year.change, month.change, demo.load):
+                event(show_month, [year, month, province], [month_map, summary, province]).then(
+                    show_province, [year, month, province], [details, factors]
+                )
+            province.input(show_province, [year, month, province], [details, factors])
 
         with gr.Tab("EDA"):
             items, eda_status = eda_gallery()

@@ -15,22 +15,44 @@ import pandas as pd
 import plotly.graph_objects as go
 from sklearn.metrics import average_precision_score, precision_recall_curve
 
+from flood_prediction.config import CONFIGS
+
 RAISES = "#c0392b"  # factor pushes the score up
 LOWERS = "#2e86c1"  # factor pushes the score down
 MISSING = "#d9d9d9"
 MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 SIMPLIFY_DEG = 0.01  # about 1 km; keeps the map light without visible change at country scale
+PROVINCE_SHAPES = CONFIGS / "province_shapes.geojson"
 
 
 @lru_cache(maxsize=1)
 def _default_provinces() -> gpd.GeoDataFrame:
-    from flood_prediction.config import load_provinces_table
-    from flood_prediction.data.boundaries import load_provinces
+    """The 24 modelling provinces for maps, from the simplified copy in configs/.
 
-    provinces = load_provinces()
+    The full boundary file in data/ is not in Git, so maps use
+    ``configs/province_shapes.geojson`` (written by ``write_province_shapes``)
+    and work in a fresh clone.
+    """
+    from flood_prediction.config import load_provinces_table
+
+    if not PROVINCE_SHAPES.exists():
+        raise FileNotFoundError(
+            f"{PROVINCE_SHAPES} is missing. Rebuild it with `python scripts/preprocess.py`."
+        )
+    provinces = gpd.read_file(PROVINCE_SHAPES)
     names = load_provinces_table().set_index("province_code")["province_name"]
     provinces["province_name"] = provinces["province_code"].map(names)
     return provinces
+
+
+def write_province_shapes(path=None) -> None:
+    """Simplify the full boundaries from data/ and save them for the maps."""
+    from flood_prediction.data.boundaries import load_provinces
+
+    shapes = load_provinces()[["province_code", "geometry"]]
+    shapes["geometry"] = shapes.geometry.simplify(SIMPLIFY_DEG, preserve_topology=True).set_precision(1e-4)
+    shapes.to_file(path or PROVINCE_SHAPES, driver="GeoJSON")
+    _default_provinces.cache_clear()
 
 
 def _geojson(provinces: gpd.GeoDataFrame) -> dict:
@@ -101,7 +123,12 @@ def province_choropleth(
     return fig
 
 
-_PAIR = re.compile(r"\s*(?P<name>.+?)\s*\(\s*(?P<value>[+\-−]?\d*\.?\d+(?:e[+\-]?\d+)?)\s*\)\s*$")
+_NUMBER = r"[+\-−]?\d*\.?\d+(?:e[+\-]?\d+)?"
+# "Rain (+0.80)" or "rainfall (t-1) +0.80": the value is the last token.
+_PAIRS = (
+    re.compile(rf"\s*(?P<name>.+?)\s*\(\s*(?P<value>{_NUMBER})\s*\)\s*$"),
+    re.compile(r"\s*(?P<name>.+?)\s+(?P<value>[+\-−]\d*\.?\d+(?:e[+\-]?\d+)?)\s*$"),
+)
 
 
 def parse_top_factors(value) -> list[tuple[str, float]]:
@@ -110,7 +137,8 @@ def parse_top_factors(value) -> list[tuple[str, float]]:
     Accepts a JSON list of ``{"feature", "contribution"}`` objects or of
     ``[feature, contribution]`` pairs, a JSON object ``{feature: contribution}``,
     the same structures already parsed, or text like ``"Rain (+0.80); Month (-0.30)"``
-    separated by ``;`` or ``|``. Empty values give an empty list.
+    or ``"rainfall (t-1) +0.80; time of year -0.30"`` separated by ``;`` or ``|``.
+    Empty values give an empty list; unreadable text raises ``ValueError``.
     """
     if value is None or (isinstance(value, float) and np.isnan(value)):
         return []
@@ -123,7 +151,7 @@ def parse_top_factors(value) -> list[tuple[str, float]]:
         except json.JSONDecodeError:
             pairs = []
             for part in re.split(r"[;|]", text):
-                match = _PAIR.match(part)
+                match = next((m for m in (p.match(part) for p in _PAIRS) if m), None)
                 if not match:
                     raise ValueError(f"Cannot read top factor {part!r}.") from None
                 pairs.append((match["name"], float(match["value"].replace("−", "-"))))
@@ -162,7 +190,10 @@ def factor_bar(row) -> go.Figure:
             parts.append(pd.Timestamp(value).strftime("%Y-%m") if key == "target_month" else str(value))
     label = " · ".join(parts)
     title = f"Top factors{': ' + label if label else ''}"
-    factors = parse_top_factors(row.get("top_factors"))
+    try:
+        factors = parse_top_factors(row.get("top_factors"))
+    except (ValueError, TypeError, KeyError):
+        return _message("Could not read the factors for this forecast.", title)
     if not factors:
         return _message("No factors available for this forecast.", title)
 
@@ -175,10 +206,16 @@ def factor_bar(row) -> go.Figure:
             orientation="h",
             marker_color=[RAISES if v > 0 else LOWERS for v in values],
             text=[f"{v:+.2f}" for v in values],
-            textposition="auto",
+            textposition="outside",
+            cliponaxis=False,
             hovertemplate="%{y}: %{x:+.3f}<extra></extra>",
         )
     )
+    # Leave room beyond the longest bar on each side so the value labels never
+    # run into the factor names.
+    low, high = min(0.0, *values), max(0.0, *values)
+    pad = 0.3 * max(high - low, 1e-6)
+    fig.update_xaxes(range=[low - (pad if low < 0 else 0), high + (pad if high > 0 else 0)])
     fig.add_vline(x=0, line_color="black", line_width=1)
     fig.update_layout(
         title=title,
