@@ -6,6 +6,10 @@ import pandas as pd
 from shapely.geometry import box
 
 EQUAL_AREA_CRS = "EPSG:6933"
+# Cells that only touch a province can still overlap it by a floating-point
+# sliver (about 1e-15 of a cell), and whether they do depends on the platform's
+# GEOS/PROJ build. Overlaps below this share of a cell are treated as touching.
+MIN_CELL_FRACTION = 1e-6
 
 
 def cell_weights(
@@ -15,8 +19,8 @@ def cell_weights(
 
     Grid coordinates are cell centres. Columns: ``province_code``,
     ``lat_index``, ``lon_index``, ``area_km2`` and ``cell_fraction`` (share of
-    the cell inside the province). Cells that do not touch a province are left
-    out.
+    the cell inside the province). Cells that do not overlap a province, or
+    overlap it by less than ``MIN_CELL_FRACTION`` of a cell, are left out.
     """
     half_lat = abs(float(np.diff(latitudes).mean())) / 2
     half_lon = abs(float(np.diff(longitudes).mean())) / 2
@@ -45,7 +49,7 @@ def cell_weights(
         area_km2=("area_km2", "sum"), cell_km2=("cell_km2", "first")
     )
     weights["cell_fraction"] = weights["area_km2"] / weights.pop("cell_km2")
-    return weights[weights["area_km2"] > 0].reset_index(drop=True)
+    return weights[weights["cell_fraction"] > MIN_CELL_FRACTION].reset_index(drop=True)
 
 
 def weight_matrix(

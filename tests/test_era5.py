@@ -43,6 +43,15 @@ def test_cell_weights_use_overlap_area():
     assert weights[(1, 1)] == pytest.approx(11.1 * 10.9 * 1.0, rel=0.05)  # ~0.1° cell at 11°N
 
 
+def test_cells_that_only_touch_by_a_rounding_sliver_are_left_out():
+    # The northern edge reaches 1e-12 deg into the top row of cells: the kind of
+    # sliver that rounding produces on some platforms where the edges should meet.
+    province = _provinces(box(104.05, 11.05, 104.2, 11.15 + 1e-12))
+    weights = cell_weights(LAT, LON, province)
+
+    assert set(zip(weights["lat_index"], weights["lon_index"])) == {(1, 1), (1, 2)}
+
+
 def test_units_are_converted_per_month():
     ds = _dataset({"tp": 0.01, "ro": 0.002, "e": -0.003, "t2m": 300.0, "swvl1": 0.4})
     table = aggregate_era5(ds, _provinces(box(104.05, 11.05, 104.15, 11.15)))
