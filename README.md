@@ -1,10 +1,10 @@
 # Cambodia Flood Prediction
 
-One-month-ahead scores for each of Cambodia's 24 modelling provinces, estimating whether the CamDi disaster database will record a flood report in that province and month. Each score comes with the inputs that pushed it up or down most, and with the input coverage it was built from.
+One-month-ahead flood forecasts for each of Cambodia's 24 modelling provinces, using environmental conditions from the three months before. Flood records from the CamDi disaster database are the ground truth for training and evaluation. Each score comes with the inputs that pushed it up or down most, and with the input coverage it was built from.
 
 ![Forecast tab of the Gradio app](docs/figures/app_forecast.png)
 
-This is an academic research prototype, not a flood warning system. The target is a **flood report in CamDi**, not a flood: a month with no report is not proof that nothing happened. Forecasts for past months are retrospective simulations on reanalysis data, not verified operational forecasts.
+This is an academic research prototype, not a flood warning system. The goal is to forecast floods, but the ground truth is imperfect: CamDi misses some floods, so **a month with no record is not proof that nothing happened**. In practice the model learns to predict recorded floods, and its scores are best used to rank provinces and months by risk. Forecasts for past months are retrospective simulations on reanalysis data, not verified operational forecasts.
 
 ## Results
 
@@ -53,6 +53,17 @@ The regularisation strength C was searched over 0.01, 0.1, 1 and 10 (mean PR-AUC
 
 Given the small gap and the explanation requirement, logistic regression was kept. Gradient boosting stays in `outputs/models/metadata.json` for comparison and is the natural next step if a better ranking matters more than simple explanations.
 
+**Why not semi-supervised learning.** Months without a record are really "unknown", so simple semi-supervised variants of the same logistic regression (C = 0.01) were tried on the same four folds, in a one-off experiment that is not part of the pipeline:
+
+| Variant | Mean validation PR-AUC |
+| --- | ---: |
+| Supervised (shipped) | 0.475 |
+| Highest-scored 10% of zeros dropped from training as unknown | 0.476 |
+| Self-training: highest-scored 5% or 10% of zeros relabelled as floods | 0.461 |
+| Positive-unlabelled bagging | 0.442 |
+
+None gave a meaningful improvement. There are no confirmed "no flood" months to learn from, and self-training can reinforce the model's own mistakes. The comparison is limited because it is scored against CamDi, so a method that finds unrecorded floods is still penalised.
+
 ## Label reliability
 
 Labels come from the event-level CamDi export (`DI_report73310.xls`). `reported_flood` is 1 when CamDi holds at least one flood record for the province and month, and 0 otherwise.
@@ -61,7 +72,22 @@ Labels come from the event-level CamDi export (`DI_report73310.xls`). `reported_
 - **Years with almost no reports.** CamDi has a single flood record in each of 2015 and 2020, against dozens in neighbouring years. The summaries confirm this is in CamDi itself, so the zeros in those years are most likely missing reports. Their labels are set to null (`unreliable_label_years` in `configs/split.yaml`). They are not used for training, validation or testing, and the app shows them as "not scored". `n_reports` is kept for EDA.
 - **After 2020** there are no CamDi records, so 2021–2025 forecasts are unscored examples.
 
-Comparing a sample of months with an independent source (for example EM-DAT, ReliefWeb or national disaster reports) is still open. It is the best way to estimate how many floods never reached CamDi.
+### False-alarm check
+
+The 143 test false alarms were compared with online news, UN and government sources:
+
+| Evidence of a flood | False alarms | Which |
+| --- | ---: | --- |
+| Confirmed in that month | 4 | 2019-08 Mondul Kiri and Ratanak Kiri ([FloodList](https://floodlist.com/asia/cambodia-floods-august-2019)); 2019-09 Kampong Chhnang and Kampong Speu ([FloodList](https://floodlist.com/asia/cambodia-mekong-september-2019)) |
+| Probably still flooded from the month before | 11 | 2018-09 Kampong Cham, Kampong Chhnang, Kandal, Phnom Penh, Stung Treng and Takeo ([SBS Khmer](https://www.sbs.com.au/language/khmer/en/podcast-episode/floods-in-the-mekong-tonle-bassac-and-tonle-sap-provinces-affected-9-provinces-and-capital/gcb4l01xf)); 2019-10 Kampong Cham, Kratie, Prey Veng, Siemreap and Stung Treng ([WHO](https://www.who.int/cambodia/news/detail/16-10-2019-preparedness-crucial-to-protect-health-and-well-being-of-cambodians-affected-by-floods)) |
+| Not confirmed | 128 | Includes all of 2016 and 2017 |
+
+- CamDi does miss real floods, so some false alarms are label errors. "Not confirmed" does not mean that no flood happened: little month-level reporting was found for 2016–2017, and several sources could not be opened.
+- For 103 of the 128, [government data](https://data.opendevelopmentmekong.net/dataset/families-affected-by-climate-hazards-2014-2019) shows flood-affected families in that province and year. It is annual, so this is weak support only.
+- 49 of the 143 follow a month in which CamDi has a record for the same province, so some may be the same flood continuing.
+- Counting the 4 confirmed floods as hits would raise precision from 0.296 to 0.315, or to 0.369 with all 15. These are not reported as results: only false alarms were checked, which can only raise precision. The labels, model and metrics are unchanged.
+
+A random sample of the other zero months has not been checked, so the share of floods missing from CamDi is still unknown. Satellite flood maps are the most promising next source, because they can show both flood and no flood.
 
 ## Input coverage
 
@@ -180,7 +206,7 @@ The tests run on every push and pull request through GitHub Actions (`.github/wo
 
 ## Limitations
 
-- The target is reporting, so the scores also learn where and when CamDi recorded floods.
+- The ground truth is flood records, so the scores also learn where and when CamDi recorded floods, and unrecorded floods count as false alarms.
 - The test set holds 77 positive months, so the metrics carry wide uncertainty, and dry-season skill cannot be measured.
 - Scores above about 0.2 are overconfident (see calibration).
 - Reanalysis inputs arrive with a delay. A live forecast would need inputs available by the issue date, which these retrospective runs do not check.
